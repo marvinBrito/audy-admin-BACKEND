@@ -49,11 +49,69 @@ function parsearArchivo(file) {
   });
 }
 
+// ── Cantidad (stock SAP) ────────────────────────────────────────────────────
+// El Excel puede traer la cantidad en cualquiera de estas columnas.
+const COLUMNAS_CANTIDAD = ['stock_sap', 'stock', 'cantidad', 'saldo', 'stock_sistema'];
+// Posibles nombres de la columna de stock en productos_<sufijo>.
+const COLUMNAS_STOCK_BD = ['stock_sap', 'stock_sistema', 'stock', 'saldo', 'cantidad_sap'];
+
+// Convierte "22.000", "22,000", "22000,00" o 22000 en número.
+function leerCantidad(fila) {
+  for (const col of COLUMNAS_CANTIDAD) {
+    const crudo = fila[col];
+    if (crudo === undefined || crudo === null || String(crudo).trim() === '') continue;
+    if (typeof crudo === 'number') return crudo;
+    let texto = String(crudo).trim().replace(/\s/g, '');
+    // "22.000,50" o "22.000" → formato latino con punto de miles
+    if (/^-?\d{1,3}(\.\d{3})+(,\d+)?$/.test(texto)) texto = texto.replace(/\./g, '').replace(',', '.');
+    else texto = texto.replace(',', '.');
+    const n = Number(texto);
+    if (Number.isFinite(n)) return n;
+  }
+  return null;
+}
+
+// Después de crear los productos, guarda la cantidad de cada código.
+// Detecta solo cómo se llama la columna de stock en productos_<sufijo>.
+// Usa service_role porque la tabla no permite UPDATE a usuarios de la app.
+async function guardarCantidades(sufijo, cantidadesPorCodigo) {
+  const resumen = { actualizados: 0, columna: null, aviso: null };
+  if (cantidadesPorCodigo.size === 0) return resumen;
+  if (!/^[A-Za-z0-9_]{1,50}$/.test(sufijo)) {
+    resumen.aviso = 'Sufijo inválido; no se guardaron cantidades.';
+    return resumen;
+  }
+
+  const tabla = `productos_${sufijo}`;
+  const { data: muestra, error: errorMuestra } = await supabaseAdmin.from(tabla).select('*').limit(1);
+  if (errorMuestra || !muestra || muestra.length === 0) {
+    resumen.aviso = `No se pudo leer ${tabla} para guardar cantidades.`;
+    return resumen;
+  }
+  const columna = COLUMNAS_STOCK_BD.find((c) => Object.prototype.hasOwnProperty.call(muestra[0], c));
+  if (!columna) {
+    resumen.aviso = `La tabla ${tabla} no tiene columna de stock (${COLUMNAS_STOCK_BD.join(', ')}).`;
+    return resumen;
+  }
+  resumen.columna = columna;
+
+  for (const [codigo, cantidad] of cantidadesPorCodigo) {
+    const { error } = await supabaseAdmin
+      .from(tabla)
+      .update({ [columna]: cantidad })
+      .eq('codigo', codigo);
+    if (!error) resumen.actualizados++;
+    else console.error(`No se guardó la cantidad de ${codigo}:`, error.message);
+  }
+  return resumen;
+}
+
 // ── Helper: inserta cada fila como producto vía la RPC insertar_producto_catalogo ──
 // Usa el cliente del admin maestro (su token), no service_role: la función
 // valida el permiso con auth.uid() a través de puede_gestionar_catalogo_cliente_v1.
 async function insertarProductos(supabaseUsuario, sufijo, filasNormalizadas) {
   const resultados = { insertados: 0, fallidos: [] };
+  const cantidades = new Map();
 
   for (const fila of filasNormalizadas) {
     const codigo = String(fila.codigo || '').trim();
@@ -87,9 +145,12 @@ async function insertarProductos(supabaseUsuario, sufijo, filasNormalizadas) {
       resultados.fallidos.push({ fila: codigo, motivo: errorInsert.message });
     } else {
       resultados.insertados++;
+      const cantidad = leerCantidad(fila);
+      if (cantidad !== null) cantidades.set(codigo, cantidad);
     }
   }
 
+  resultados.cantidades = await guardarCantidades(sufijo, cantidades);
   return resultados;
 }
 
@@ -200,6 +261,9 @@ router.post('/listar', soloAdminMaestro, async (req, res) => {
 router.post('/actualizar', soloAdminMaestro, subirArchivo, async (req, res) => {
   try {
     const sufijo = String(req.body.sufijo || '').trim().toUpperCase();
+    if (sufijo && !/^[A-Za-z0-9_]{1,50}$/.test(sufijo)) {
+      return res.status(400).json({ error: 'Sufijo inválido' });
+    }
 
     if (!sufijo) {
       return res.status(400).json({ error: 'Falta indicar el cliente (sufijo) a actualizar' });
