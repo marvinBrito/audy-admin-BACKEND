@@ -214,6 +214,17 @@ router.post('/crear', soloAdminMaestro, subirArchivo, async (req, res) => {
       return res.status(400).json({ error: errorCrear.message });
     }
 
+    // ── PASO 3b: Columna "turno" (MAÑANA / TARDE) en la tabla de registros ──
+    const { error: errorTurno } = await supabaseAdmin.rpc('asegurar_columna_turno_v1', {
+      p_sufijo: sufijo,
+    });
+    // Si falla, el cliente igual queda creado; se avisa en la respuesta para
+    // volver a correr PASO_7_TURNO_Y_HORA.sql (agrega la columna que falte).
+    const avisoTurno = errorTurno
+      ? 'Falta la columna turno en los registros de este cliente: vuelve a correr PASO_7_TURNO_Y_HORA.sql en Supabase.'
+      : null;
+    if (errorTurno) console.error('Error agregando columna turno:', errorTurno);
+
     // ── PASO 4: Insertar cada producto ──
     const resultados = await insertarProductos(req.supabaseUsuario, sufijo, filasNormalizadas);
 
@@ -221,6 +232,7 @@ router.post('/crear', soloAdminMaestro, subirArchivo, async (req, res) => {
       mensaje: 'Cliente creado correctamente',
       cliente: { id: idCliente, nombre_comercial: nombreComercial, sufijo },
       productos: resultados,
+      ...(avisoTurno ? { aviso: avisoTurno } : {}),
     });
   } catch (e) {
     console.error('Error en /clientes/crear:', e);
