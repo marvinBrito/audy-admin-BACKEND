@@ -225,6 +225,15 @@ router.post('/crear', soloAdminMaestro, subirArchivo, async (req, res) => {
       : null;
     if (errorTurno) console.error('Error agregando columna turno:', errorTurno);
 
+    // ── PASO 3c: Tiempo real del resumen (Realtime) para sus registros ──
+    const { error: errorTiempoReal } = await supabaseAdmin.rpc('asegurar_tiempo_real_v1', {
+      p_sufijo: sufijo,
+    });
+    const avisoTiempoReal = errorTiempoReal
+      ? 'El resumen de este cliente no se actualizará solo: vuelve a correr PASO_10_TIEMPO_REAL.sql en Supabase.'
+      : null;
+    if (errorTiempoReal) console.error('Error activando tiempo real:', errorTiempoReal);
+
     // ── PASO 4: Insertar cada producto ──
     const resultados = await insertarProductos(req.supabaseUsuario, sufijo, filasNormalizadas);
 
@@ -232,7 +241,9 @@ router.post('/crear', soloAdminMaestro, subirArchivo, async (req, res) => {
       mensaje: 'Cliente creado correctamente',
       cliente: { id: idCliente, nombre_comercial: nombreComercial, sufijo },
       productos: resultados,
-      ...(avisoTurno ? { aviso: avisoTurno } : {}),
+      ...(avisoTurno || avisoTiempoReal
+        ? { aviso: [avisoTurno, avisoTiempoReal].filter(Boolean).join(' ') }
+        : {}),
     });
   } catch (e) {
     console.error('Error en /clientes/crear:', e);
