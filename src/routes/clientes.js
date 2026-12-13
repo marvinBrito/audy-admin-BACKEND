@@ -234,6 +234,15 @@ router.post('/crear', soloAdminMaestro, subirArchivo, async (req, res) => {
       : null;
     if (errorTiempoReal) console.error('Error activando tiempo real:', errorTiempoReal);
 
+    // ── PASO 3d: Columna "comentario" en la tabla de registros ──
+    const { error: errorComentario } = await supabaseAdmin.rpc('asegurar_columna_comentario_v1', {
+      p_sufijo: sufijo,
+    });
+    const avisoComentario = errorComentario
+      ? 'Falta la columna comentario en los registros de este cliente: vuelve a correr PASO_11_COMENTARIO_Y_UNIDAD.sql en Supabase.'
+      : null;
+    if (errorComentario) console.error('Error agregando columna comentario:', errorComentario);
+
     // ── PASO 4: Insertar cada producto ──
     const resultados = await insertarProductos(req.supabaseUsuario, sufijo, filasNormalizadas);
 
@@ -241,8 +250,8 @@ router.post('/crear', soloAdminMaestro, subirArchivo, async (req, res) => {
       mensaje: 'Cliente creado correctamente',
       cliente: { id: idCliente, nombre_comercial: nombreComercial, sufijo },
       productos: resultados,
-      ...(avisoTurno || avisoTiempoReal
-        ? { aviso: [avisoTurno, avisoTiempoReal].filter(Boolean).join(' ') }
+      ...(avisoTurno || avisoTiempoReal || avisoComentario
+        ? { aviso: [avisoTurno, avisoTiempoReal, avisoComentario].filter(Boolean).join(' ') }
         : {}),
     });
   } catch (e) {
